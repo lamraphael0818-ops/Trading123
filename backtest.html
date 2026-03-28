@@ -1,0 +1,307 @@
+<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>123 Backtest v2</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}body{background:#0a0e17;color:#d1d4dc;font-family:-apple-system,sans-serif;font-size:13px}
+:root{--bg:#0a0e17;--bg2:#111827;--bg3:#1f2937;--bd:#2d3748;--tx:#e2e8f0;--tx2:#94a3b8;--gn:#10b981;--rd:#ef4444;--bl:#3b82f6;--or:#f59e0b;--pu:#a855f7;--cy:#06b6d4}
+.pn{background:var(--bg2);border:1px solid var(--bd);border-radius:8px;margin-bottom:8px}
+.ph{padding:8px 14px;border-bottom:1px solid var(--bd);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px}
+.pb{padding:10px 14px}
+.mo{font-family:"Fira Code",monospace;font-size:11px}
+.btn{border:none;color:#fff;border-radius:6px;padding:8px 16px;font-size:11px;font-weight:600;cursor:pointer}
+.btn:disabled{opacity:.5}
+.inp{background:var(--bg);border:1px solid var(--bd);color:var(--tx);border-radius:4px;padding:5px 8px;font-size:11px;width:100%}
+.inp:focus{outline:none;border-color:var(--bl)}
+.stat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:6px}
+.stat{background:var(--bg);border:1px solid var(--bd);border-radius:6px;padding:6px 8px;text-align:center}
+.stat .lb{font-size:9px;color:var(--tx2);margin-bottom:2px}
+.stat .vl{font-size:15px;font-weight:700}
+table{width:100%;border-collapse:collapse;font-size:11px}
+th{padding:5px 6px;text-align:left;color:var(--tx2);background:var(--bg);font-size:9px;position:sticky;top:0}
+td{padding:4px 6px;border-bottom:1px solid rgba(45,55,72,.4)}
+.w{color:var(--gn)}.l{color:var(--rd)}
+select{background:var(--bg);border:1px solid var(--bd);color:var(--tx);border-radius:4px;padding:5px 8px;font-size:11px}
+</style></head><body><div id="app" style="max-width:1200px;margin:0 auto;padding:8px 12px"></div>
+<script>
+// ===== ENGINE =====
+function findSwings(c,lN,rN){if(!c||c.length<lN+rN+1)return[];var s=[];for(var i=lN;i<c.length-rN;i++){var iH=true,iL=true;for(var j=1;j<=lN;j++){if(c[i].h<=c[i-j].h)iH=false;if(c[i].l>=c[i-j].l)iL=false}for(var j=1;j<=rN;j++){if(c[i].h<=c[i+j].h)iH=false;if(c[i].l>=c[i+j].l)iL=false}if(iH)s.push({idx:i,type:"H",price:c[i].h});if(iL)s.push({idx:i,type:"L",price:c[i].l})}return s}
+function labelStruct(sw){if(sw.length<2)return{labels:[],trend:0,breakPrice:0,lastH:null,lastL:null};var lb=[],lH=null,lL=null;for(var i=0;i<sw.length;i++){var s=sw[i];if(s.type==="H"){lb.push({idx:s.idx,type:"H",price:s.price,label:!lH?"H":s.price>lH.price?"HH":"LH"});lH=s}else{lb.push({idx:s.idx,type:"L",price:s.price,label:!lL?"L":s.price>lL.price?"HL":"LL"});lL=s}}var r=lb.slice(-6),hHH=0,hHL=0,hLH=0,hLL=0;for(var i=0;i<r.length;i++){if(r[i].label==="HH")hHH=1;if(r[i].label==="HL")hHL=1;if(r[i].label==="LH")hLH=1;if(r[i].label==="LL")hLL=1}var t=0;if(hHH&&hHL)t=1;if(hLH&&hLL)t=-1;var bp=0;if(t===1&&lL)bp=lL.price;if(t===-1&&lH)bp=lH.price;return{labels:lb,trend:t,breakPrice:bp,lastH:lH,lastL:lL}}
+function detect123(cs,sw,st){var r={found:false,type:0,stage:0,prices:{}};if(sw.length<4||!st)return r;var lb=st.labels,n=lb.length;if(n<4)return r;var lLL=null,lLH=null;for(var i=n-1;i>=0;i--){if(lb[i].label==="LL"&&!lLL)lLL=lb[i];if(lb[i].label==="LH"&&!lLH)lLH=lb[i]}if(lLL&&lLH){var cp=cs[cs.length-1].c;if(cp>lLH.price){r.stage=1;var pbl=Infinity;for(var i=lLH.idx;i<cs.length;i++)if(cs[i].l<pbl)pbl=cs[i].l;if(pbl>lLL.price){r.stage=2;if(cp>lLH.price){r.stage=3;r.found=true;r.type=1}}}}if(!r.found&&r.stage===0){var lHH=null,lHL=null;for(var i=n-1;i>=0;i--){if(lb[i].label==="HH"&&!lHH)lHH=lb[i];if(lb[i].label==="HL"&&!lHL)lHL=lb[i]}if(lHH&&lHL){var cp2=cs[cs.length-1].c;if(cp2<lHL.price){r.stage=1;var pbh=-Infinity;for(var i=lHL.idx;i<cs.length;i++)if(cs[i].h>pbh)pbh=cs[i].h;if(pbh<lHH.price){r.stage=2;if(cp2<lHL.price){r.stage=3;r.found=true;r.type=-1}}}}}return r}
+// 2B detection: false breakout of prev high/low
+function detect2B(cs){if(cs.length<5)return{type:0};var L=cs[cs.length-1],P=cs[cs.length-2];var pH=0,pL=Infinity;for(var i=Math.max(0,cs.length-20);i<cs.length-2;i++){if(cs[i].h>pH)pH=cs[i].h;if(cs[i].l<pL)pL=cs[i].l}
+// Bearish 2B: prev bar broke above prev high, current bar closed back below
+if(P.c>pH&&P.h>pH&&L.c<pH&&L.c<L.o)return{type:-1,ref:pH};
+// Bullish 2B: prev bar broke below prev low, current bar closed back above
+if(P.c<pL&&P.l<pL&&L.c>pL&&L.c>L.o)return{type:1,ref:pL};
+return{type:0}}
+// Spring/Upthrust (SB)
+function detectSB(cs,sw){if(cs.length<10||sw.length<2)return{type:0};var L=cs[cs.length-1],P=cs[cs.length-2];var rL=[],rH=[];for(var i=sw.length-1;i>=Math.max(0,sw.length-6);i--){if(sw[i].type==="L")rL.push(sw[i]);if(sw[i].type==="H")rH.push(sw[i])}
+if(rL.length>=1){var sup=rL[0].price;if(P.l<sup&&P.c<sup&&L.c>sup&&L.c>L.o)return{type:1,ref:sup};if(L.l<sup*.998&&L.c>sup&&L.c>L.o)return{type:1,ref:sup}}
+if(rH.length>=1){var res=rH[0].price;if(P.h>res&&P.c>res&&L.c<res&&L.c<L.o)return{type:-1,ref:res};if(L.h>res*1.002&&L.c<res&&L.c<L.o)return{type:-1,ref:res}}
+return{type:0}}
+// Multiple entry K-line patterns
+function entrySignal(cs,dir){if(cs.length<3)return false;var L=cs[cs.length-1],P=cs[cs.length-2],P2=cs.length>2?cs[cs.length-3]:P;var body=Math.abs(L.c-L.o),range=L.h-L.l,lower=Math.min(L.c,L.o)-L.l,upper=L.h-Math.max(L.c,L.o);
+if(dir===1){
+  if(L.c>L.o&&P.c<P.o&&L.c>P.h)return"yang_break"; // 阳线突破前阴高
+  if(L.c>L.o&&range>0&&lower>body*1.5)return"hammer"; // 锤子线
+  if(L.c>L.o&&body>Math.abs(P.c-P.o)*1.2&&L.c>P.h&&L.o<P.o)return"engulf"; // 阳吞阴
+  if(Math.abs(P.c-P.o)<(P.h-P.l)*.1&&L.c>L.o&&L.c>P.h)return"doji_confirm"; // 十字星后确认
+}else{
+  if(L.c<L.o&&P.c>P.o&&L.c<P.l)return"yin_break"; // 阴线破前阳低
+  if(L.c<L.o&&range>0&&upper>body*1.5)return"shooting"; // 流星线
+  if(L.c<L.o&&body>Math.abs(P.c-P.o)*1.2&&L.c<P.l&&L.o>P.o)return"engulf"; // 阴吞阳
+  if(Math.abs(P.c-P.o)<(P.h-P.l)*.1&&L.c<L.o&&L.c<P.l)return"doji_confirm";
+}
+return false}
+function xema(d,p){var k=2/(p+1),r=[d[0]];for(var i=1;i<d.length;i++)r.push(d[i]*k+r[i-1]*(1-k));return r}
+function analyze(cs){if(!cs||cs.length<22)return null;var sw=findSwings(cs,3,3);var st=labelStruct(sw);var r123=detect123(cs,sw,st);var r2b=detect2B(cs);var rsb=detectSB(cs,sw);var cl=[];for(var i=0;i<cs.length;i++)cl.push(cs[i].c);var s20=cl.slice(-20),sum=0;for(var i=0;i<s20.length;i++)sum+=s20[i];var mid=sum/20;var vs=0;for(var i=0;i<s20.length;i++)vs+=(s20[i]-mid)*(s20[i]-mid);var std=Math.sqrt(vs/20);var bU=mid+2*std,bL=mid-2*std,bTr=0;var ps2=cl.slice(-23,-3);if(ps2.length>=20){var pm=0;for(var i=0;i<ps2.length;i++)pm+=ps2[i];pm/=20;bTr=(mid-pm)/pm>.002?1:(mid-pm)/pm<-.002?-1:0}var L=cs[cs.length-1],P=cs.length>1?cs[cs.length-2]:L;var ef=xema(cl,12),es=xema(cl,26),dif=[],dea;for(var i=0;i<ef.length;i++)dif.push(ef[i]-es[i]);dea=xema(dif,9);var n2=cl.length-1,cd=dif[n2],ce=dea[n2];var rc=cs.slice(-18),lo=[],hi=[];for(var i=0;i<rc.length;i++){lo.push(rc[i].l);hi.push(rc[i].h)}var nB=false,nS=false,minV=lo[0],minI=0,maxV=hi[0],maxI=0;for(var i=1;i<lo.length;i++){if(lo[i]<minV){minV=lo[i];minI=i}}for(var i=1;i<hi.length;i++){if(hi[i]>maxV){maxV=hi[i];maxI=i}}if(minI>2&&minI<lo.length-3){var af=lo.slice(minI+2);var sM=af[0];for(var i=1;i<af.length;i++)if(af[i]<sM)sM=af[i];if(sM>=minV*.997){var li=minI+2+af.indexOf(sM);if(li>=lo.length-4&&rc[rc.length-1].c>rc[rc.length-1].o)nB=true}}if(maxI>2&&maxI<hi.length-3){var af2=hi.slice(maxI+2);var sM2=af2[0];for(var i=1;i<af2.length;i++)if(af2[i]>sM2)sM2=af2[i];if(sM2<=maxV*1.003){var li2=maxI+2+af2.indexOf(sM2);if(li2>=hi.length-4&&rc[rc.length-1].c<rc[rc.length-1].o)nS=true}}var su=null,re=null;for(var i=2;i<cs.length-2;i++){if(cs[i].l<=cs[i-1].l&&cs[i].l<=cs[i+1].l&&cs[i].l<L.c){if(su===null||cs[i].l>su)su=cs[i].l}if(cs[i].h>=cs[i-1].h&&cs[i].h>=cs[i+1].h&&cs[i].h>L.c){if(re===null||cs[i].h<re)re=cs[i].h}}
+return{swings:sw,struct:st,rule123:r123,r2b:r2b,sb:rsb,price:L.c,boll:{tr:bTr,mid:mid,u:bU,l:bL,above:L.c>mid,upPull:bTr>=1&&L.c<=mid*1.012&&L.c>=mid*.985,dnBounce:bTr<=-1&&L.c>=mid*.988&&L.c<=mid*1.015},macd:{pos:cd>ce},ns:{b:nB,s:nS},sr:{su:su,re:re},candles:cs}}
+
+// ===== CONFIG =====
+var SYMS=[{id:"PAXGUSDT",n:"XAU(PAXG)"},{id:"BTCUSDT",n:"BTC"},{id:"ETHUSDT",n:"ETH"},{id:"SOLUSDT",n:"SOL"}];
+var MODES=[
+{id:"d_h4",nm:"\u65e5\u7ebf\u2192H4(\u957f\u671f)",tTF:"1d",dTF:"4h",maxHold:60},
+{id:"h4_h1",nm:"H4\u2192H1(\u4e2d\u671f)",tTF:"4h",dTF:"1h",maxHold:30},
+{id:"h1_15m",nm:"H1\u2192M15(\u77ed\u671f)",tTF:"1h",dTF:"15m",maxHold:20}
+];
+// Fee model: Binance 2026 spot taker 0.1% + slippage 0.02% per side = 0.12% per side, 0.24% round trip
+var FEE_PER_SIDE=0.0012; // 0.12% = 0.1% taker + 0.02% slippage
+var BS={sym:0,mode:0,busy:false,result:null,riskPct:1,initCap:10000};
+function fP(v){if(!v)return"-";return Number(v).toLocaleString(undefined,{maximumFractionDigits:v>100?1:v>1?2:4})}
+
+// ===== FETCH =====
+function fetchK(sym,interval,limit){
+  var urls=["https://api1.binance.com/api/v3/klines","https://api.binance.com/api/v3/klines"];
+  var idx=0;function tryN(){if(idx>=urls.length)return Promise.resolve(null);return fetch(urls[idx]+"?symbol="+sym+"&interval="+interval+"&limit="+limit,{signal:AbortSignal.timeout(15000)}).then(function(r){return r.json()}).then(function(j){if(!Array.isArray(j))throw new Error("x");return j.map(function(k){return{t:k[0],o:+k[1],h:+k[2],l:+k[3],c:+k[4]}})}).catch(function(){idx++;return tryN()})}return tryN()}
+
+// ===== BACKTEST v2 =====
+function runBacktest(trendCs,tradeCs,riskPct,initCap,maxHold){
+  var LB=50,trades=[],equity=[initCap],cap=initCap;
+  // Trade state
+  var inTrade=false,dir=0,entryP=0,initSL=0,curSL=0,entryBar=0;
+  var halfClosed=false,halfPnl=0; // split exit tracking
+  var prevH=0,prevL=Infinity; // for breakeven
+  var entrySig="";
+
+  // Timestamp-based trend lookup
+  function getTrendAt(ts){
+    var best=-1;for(var i=0;i<trendCs.length;i++){if(trendCs[i].t<=ts)best=i;else break}
+    if(best<LB)return null;
+    return analyze(trendCs.slice(Math.max(0,best-79),best+1));
+  }
+
+  for(var i=LB;i<tradeCs.length;i++){
+    var bar=tradeCs[i];
+
+    // ===== IN TRADE =====
+    if(inTrade){
+      var held=i-entryBar;
+      var trSlice=tradeCs.slice(Math.max(0,i-79),i+1);
+      var dA=analyze(trSlice);
+
+      // 1) Update structure trailing (trade TF breakPrice)
+      if(dA){
+        if(dir===1&&dA.struct.trend>=1&&dA.struct.breakPrice>0&&dA.struct.breakPrice>curSL)curSL=dA.struct.breakPrice;
+        if(dir===-1&&dA.struct.trend<=-1&&dA.struct.breakPrice>0&&dA.struct.breakPrice<curSL)curSL=dA.struct.breakPrice;
+      }
+
+      // 2) Breakeven: price breaks entry TF prev high/low
+      if(dir===1&&prevH>0&&bar.c>prevH){curSL=Math.max(curSL,entryP)}
+      if(dir===-1&&prevL<Infinity&&bar.c<prevL){curSL=Math.min(curSL,entryP)}
+
+      // 3) Split exit: close half at 1.5R
+      var risk=Math.abs(entryP-initSL);
+      if(!halfClosed&&risk>0){
+        if(dir===1&&bar.h>=entryP+risk*1.5){
+          var halfExit=entryP+risk*1.5;
+          var feeCost=halfExit*FEE_PER_SIDE;
+          halfPnl=(halfExit-entryP-feeCost*2)*0.5/risk;// half position, in R units
+          halfClosed=true;
+        }
+        if(dir===-1&&bar.l<=entryP-risk*1.5){
+          var halfExit2=entryP-risk*1.5;
+          var feeCost2=halfExit2*FEE_PER_SIDE;
+          halfPnl=(entryP-halfExit2-feeCost2*2)*0.5/risk;
+          halfClosed=true;
+        }
+      }
+
+      // 4) Check SL hit
+      var hitSL=false;
+      if(dir===1&&bar.l<=curSL)hitSL=true;
+      if(dir===-1&&bar.h>=curSL)hitSL=true;
+
+      // 5) Structure break exit
+      var structExit=false;
+      if(dA){
+        if(dir===1&&dA.struct.trend<=-1)structExit=true;
+        if(dir===-1&&dA.struct.trend>=1)structExit=true;
+      }
+
+      // 6) Reverse 123 Stage 1 warning -> partial exit already handled by split
+      var rev123=false;
+      if(dA&&dA.rule123.stage>=1){
+        if(dir===1&&dA.rule123.type===-1)rev123=true;
+        if(dir===-1&&dA.rule123.type===1)rev123=true;
+      }
+
+      // 7) Time stop
+      var timeStop=held>=maxHold;
+
+      // Process exit
+      var exitP=0,exitReason="";
+      if(hitSL){exitP=curSL;exitReason=curSL>=entryP&&dir===1?"BE":curSL<=entryP&&dir===-1?"BE":"SL"}
+      else if(structExit){exitP=bar.c;exitReason="STR"}
+      else if(rev123&&halfClosed){exitP=bar.c;exitReason="R123"} // reverse 123 on remaining half
+      else if(timeStop){exitP=bar.c;exitReason="TIME"}
+
+      if(exitP>0){
+        var feeCostExit=exitP*FEE_PER_SIDE+entryP*FEE_PER_SIDE;
+        var remainPct=halfClosed?0.5:1.0;
+        var rawPnl=dir===1?(exitP-entryP):(entryP-exitP);
+        var netPnl=rawPnl-feeCostExit;
+        var remainR=risk>0?netPnl*remainPct/risk:0;
+        var totalR=remainR+(halfClosed?halfPnl:0);
+        var dollarPnl=totalR*cap*(riskPct/100);
+        cap+=dollarPnl;
+        trades.push({bar:i,dir:dir,entry:entryP,initSL:initSL,curSL:curSL,exit:exitP,rr:totalR,pnl:dollarPnl,result:exitReason,bars:held,sig:entrySig,halfR:halfClosed?halfPnl:0,fees:(entryP+exitP)*FEE_PER_SIDE*2});
+        equity.push(cap);
+        inTrade=false;halfClosed=false;halfPnl=0;
+      }
+      continue;
+    }
+
+    // ===== NOT IN TRADE: entry scan =====
+    var tA=getTrendAt(bar.t);
+    if(!tA)continue;
+    var trSlice2=tradeCs.slice(Math.max(0,i-79),i+1);
+    if(trSlice2.length<30)continue;
+    var dA2=analyze(trSlice2);
+    if(!dA2)continue;
+
+    var tDir=tA.boll.tr!==0?tA.boll.tr:tA.struct.trend;
+    var cp=bar.c;
+
+    // Check entry conditions (expanded)
+    var canLong=false,canShort=false,sigType="";
+
+    // Standard 123 complete
+    if(dA2.rule123.type===1&&dA2.rule123.found){canLong=true;sigType="123"}
+    if(dA2.rule123.type===-1&&dA2.rule123.found){canShort=true;sigType="123"}
+    // 2B false breakout
+    if(dA2.r2b.type===1){canLong=true;sigType=sigType||"2B"}
+    if(dA2.r2b.type===-1){canShort=true;sigType=sigType||"2B"}
+    // SB Spring/Upthrust
+    if(dA2.sb.type===1){canLong=true;sigType=sigType||"SB"}
+    if(dA2.sb.type===-1){canShort=true;sigType=sigType||"SB"}
+    // N-structure
+    if(dA2.ns.b){canLong=true;sigType=sigType||"N"}
+    if(dA2.ns.s){canShort=true;sigType=sigType||"N"}
+
+    // LONG: trend up + structure signal + entry K-line
+    if(tDir>=1&&canLong){
+      var ek=entrySignal(trSlice2,1);
+      if(ek){
+        var sl=0;
+        // SL: prev swing low or 2B ref
+        if(dA2.sr.su&&dA2.sr.su<cp)sl=dA2.sr.su*.998;
+        else sl=cp*.995;
+        // Apply entry slippage
+        var actualEntry=cp*(1+FEE_PER_SIDE); // buy higher due to slippage
+        entryP=actualEntry;initSL=sl;curSL=sl;dir=1;inTrade=true;entryBar=i;
+        halfClosed=false;halfPnl=0;entrySig=sigType+"+"+ek;
+        prevH=0;for(var j=Math.max(0,i-15);j<i;j++){if(tradeCs[j].h>prevH)prevH=tradeCs[j].h}
+        prevL=Infinity;
+      }
+    }
+    // SHORT: trend down + structure signal + entry K-line
+    if(!inTrade&&tDir<=-1&&canShort){
+      var ek2=entrySignal(trSlice2,-1);
+      if(ek2){
+        var sl2=0;
+        if(dA2.sr.re&&dA2.sr.re>cp)sl2=dA2.sr.re*1.002;
+        else sl2=cp*1.005;
+        var actualEntry2=cp*(1-FEE_PER_SIDE);
+        entryP=actualEntry2;initSL=sl2;curSL=sl2;dir=-1;inTrade=true;entryBar=i;
+        halfClosed=false;halfPnl=0;entrySig=sigType+"+"+ek2;
+        prevL=Infinity;for(var j=Math.max(0,i-15);j<i;j++){if(tradeCs[j].l<prevL)prevL=tradeCs[j].l}
+        prevH=0;
+      }
+    }
+  }
+
+  // Close open trade
+  if(inTrade){var lB=tradeCs[tradeCs.length-1];var rk2=Math.abs(entryP-initSL);var rp=dir===1?(lB.c-entryP):(entryP-lB.c);var fc=(entryP+lB.c)*FEE_PER_SIDE;var rem=halfClosed?0.5:1;var tR=(rp-fc*2)*rem/(rk2||1)+(halfClosed?halfPnl:0);var dp=tR*cap*(riskPct/100);cap+=dp;trades.push({bar:tradeCs.length-1,dir:dir,entry:entryP,initSL:initSL,curSL:curSL,exit:lB.c,rr:tR,pnl:dp,result:"OPEN",bars:tradeCs.length-1-entryBar,sig:entrySig,halfR:halfClosed?halfPnl:0,fees:fc*2});equity.push(cap)}
+
+  // Stats
+  var wins=0,losses=0,be=0,twR=0,tlR=0,maxDD=0,pk=initCap,cL=0,mCL=0;
+  var slN=0,strN=0,beN=0,timeN=0,r123N=0,totalFees=0;
+  for(var i=0;i<trades.length;i++){var t=trades[i];totalFees+=t.fees||0;
+    if(t.pnl>0){wins++;twR+=t.rr;cL=0}else if(t.pnl<0){losses++;tlR+=Math.abs(t.rr);cL++;if(cL>mCL)mCL=cL}else{be++;cL=0}
+    if(t.result==="SL")slN++;if(t.result==="STR")strN++;if(t.result==="BE")beN++;if(t.result==="TIME")timeN++;if(t.result==="R123")r123N++;}
+  for(var i=0;i<equity.length;i++){if(equity[i]>pk)pk=equity[i];var dd=(pk-equity[i])/pk*100;if(dd>maxDD)maxDD=dd}
+  var total=wins+losses+be;var rt=wins+losses;
+  return{trades:trades,equity:equity,total:total,wins:wins,losses:losses,be:be,
+    winRate:rt>0?wins/rt*100:0,avgWinR:wins>0?twR/wins:0,avgLossR:losses>0?tlR/losses:0,
+    pf:tlR>0?twR/tlR:twR,expectancy:rt>0?(twR-tlR)/rt:0,
+    maxDD:maxDD,mCL:mCL,finalCap:cap,retPct:(cap-initCap)/initCap*100,
+    slN:slN,strN:strN,beN:beN,timeN:timeN,r123N:r123N,totalFees:totalFees};
+}
+
+// ===== RENDER =====
+function render(){
+  var h="";
+  h+='<div class="pn"><div class="ph"><div><span style="font-size:16px;font-weight:800;color:var(--or)">123 Backtest v2</span>';
+  h+='<span style="font-size:10px;color:var(--tx2);margin-left:8px">123+2B+SB | \u5206\u4ed3\u79bb\u573a | \u7ed3\u6784\u8ddf\u8e2a | \u65f6\u95f4\u6b62\u635f | \u5b9e\u9645\u8d39\u7528</span></div>';
+  if(BS.busy)h+='<span style="color:var(--or);animation:P 1s infinite">\u56de\u6d4b\u4e2d...</span>';
+  h+='</div><div class="pb"><div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr auto;gap:8px;align-items:end">';
+  h+='<div><div style="color:var(--tx2);font-size:9px;margin-bottom:3px">\u6807\u7684</div><select onchange="BS.sym=+this.value;render()">';
+  for(var i=0;i<SYMS.length;i++)h+='<option value="'+i+'"'+(BS.sym===i?" selected":"")+'>'+SYMS[i].n+'</option>';
+  h+='</select></div>';
+  h+='<div><div style="color:var(--tx2);font-size:9px;margin-bottom:3px">\u6ce2\u6bb5</div><select onchange="BS.mode=+this.value;render()">';
+  for(var i=0;i<MODES.length;i++)h+='<option value="'+i+'"'+(BS.mode===i?" selected":"")+'>'+MODES[i].nm+'</option>';
+  h+='</select></div>';
+  h+='<div><div style="color:var(--tx2);font-size:9px;margin-bottom:3px">\u98ce\u9669%</div><input class="inp" type="number" value="'+BS.riskPct+'" step="0.5" onchange="BS.riskPct=+this.value"></div>';
+  h+='<div><div style="color:var(--tx2);font-size:9px;margin-bottom:3px">\u8d44\u91d1$</div><input class="inp" type="number" value="'+BS.initCap+'" onchange="BS.initCap=+this.value"></div>';
+  h+='<div><button class="btn" style="background:var(--bl)" onclick="startBT()" '+(BS.busy?"disabled":"")+'>\ud83d\ude80\u56de\u6d4b</button></div>';
+  h+='</div>';
+  // Fee info
+  h+='<div style="margin-top:6px;font-size:10px;color:var(--tx2)">\u8d39\u7528\u6a21\u578b: Binance 2026 Taker 0.10% + \u6ed1\u70b9 0.02% = \u5355\u8fb9 0.12%, \u5f80\u8fd4 0.24% | \u5206\u4ed3\u79bb\u573a: 1.5R\u5e73\u534a\u4ed3 + \u7ed3\u6784\u8ddf\u8e2a\u5269\u4f59</div>';
+  h+='</div></div>';
+
+  if(BS.result){var r=BS.result;
+    h+='<div class="pn"><div class="ph"><b>\ud83d\udcca \u7edf\u8ba1</b><span style="color:var(--tx2);font-size:10px">'+SYMS[BS.sym].n+' | '+MODES[BS.mode].nm+' | \u603b\u8d39\u7528$'+fP(r.totalFees)+'</span></div>';
+    h+='<div class="pb"><div class="stat-grid">';
+    var stats=[["\u603b\u4ea4\u6613",r.total,"var(--tx)"],["\u80dc\u7387",r.winRate.toFixed(1)+"%",r.winRate>=50?"var(--gn)":"var(--rd)"],["\u80dc/\u8d1f/\u5e73",r.wins+"/"+r.losses+"/"+r.be,"var(--tx)"],["\u5e73\u5747\u76c8R",r.avgWinR.toFixed(2),r.avgWinR>=1.5?"var(--gn)":"var(--or)"],["\u5e73\u5747\u4e8fR",r.avgLossR.toFixed(2),"var(--rd)"],["\u76c8\u4e8f\u6bd4",r.pf.toFixed(2),r.pf>=1.5?"var(--gn)":"var(--rd)"],["\u671f\u671b\u503cR",r.expectancy.toFixed(2),r.expectancy>0?"var(--gn)":"var(--rd)"],["\u6700\u5927\u56de\u64a4",r.maxDD.toFixed(1)+"%",r.maxDD<=20?"var(--gn)":"var(--rd)"],["\u8fde\u4e8f",r.mCL,r.mCL<=5?"var(--or)":"var(--rd)"],["\u6536\u76ca\u7387",r.retPct.toFixed(1)+"%",r.retPct>=0?"var(--gn)":"var(--rd)"],["\u6700\u7ec8\u8d44\u91d1","$"+fP(r.finalCap),r.finalCap>=BS.initCap?"var(--gn)":"var(--rd)"]];
+    for(var i=0;i<stats.length;i++)h+='<div class="stat"><div class="lb">'+stats[i][0]+'</div><div class="vl mo" style="color:'+stats[i][2]+'">'+stats[i][1]+'</div></div>';
+    h+='</div>';
+    h+='<div style="margin-top:8px;display:flex;gap:10px;font-size:10px;flex-wrap:wrap"><span style="color:var(--tx2)">\u79bb\u573a\u7edf\u8ba1:</span>';
+    h+='<span style="color:var(--rd)">SL:'+r.slN+'</span><span style="color:var(--or)">STR:'+r.strN+'</span><span style="color:var(--cy)">BE:'+r.beN+'</span><span style="color:var(--pu)">R123:'+r.r123N+'</span><span style="color:var(--tx2)">TIME:'+r.timeN+'</span></div>';
+    h+='</div></div>';
+
+    // Equity
+    h+='<div class="pn"><div class="ph"><b>\ud83d\udcc8 \u8d44\u91d1\u66f2\u7ebf</b></div><div class="pb"><canvas id="eq" width="1000" height="220" style="width:100%;height:220px;background:var(--bg);border-radius:6px"></canvas></div></div>';
+
+    // Trade log
+    h+='<div class="pn"><div class="ph"><b>\ud83d\udcdd \u4ea4\u6613\u8bb0\u5f55</b><span style="color:var(--tx2);font-size:10px">'+r.total+'\u7b14</span></div>';
+    h+='<div style="max-height:350px;overflow-y:auto"><table><thead><tr><th>#</th><th>Dir</th><th>\u4fe1\u53f7</th><th>\u5165\u573a</th><th>\u521dSL</th><th>\u7ec8SL</th><th>\u51fa\u573a</th><th>\u7ed3\u679c</th><th>R</th><th>\u534aSL R</th><th>\u76c8\u4e8f$</th><th>\u8d39\u7528</th><th>K</th></tr></thead><tbody>';
+    for(var i=0;i<r.trades.length;i++){var t=r.trades[i];var rc=t.pnl>=0?"w":"l";var resC=t.result==="SL"?"var(--rd)":t.result==="STR"?"var(--or)":t.result==="BE"?"var(--cy)":t.result==="R123"?"var(--pu)":"var(--tx2)";
+      h+='<tr><td>'+(i+1)+'</td><td class="'+(t.dir===1?"w":"l")+'" style="font-weight:700">'+(t.dir===1?"\u2191":"\u2193")+'</td><td style="font-size:9px">'+t.sig+'</td><td class="mo">'+fP(t.entry)+'</td><td class="mo l">'+fP(t.initSL)+'</td><td class="mo" style="color:var(--or)">'+fP(t.curSL)+'</td><td class="mo">'+fP(t.exit)+'</td><td style="color:'+resC+';font-weight:700">'+t.result+'</td><td class="mo '+rc+'">'+t.rr.toFixed(2)+'</td><td class="mo" style="color:var(--cy)">'+(t.halfR?t.halfR.toFixed(2):"-")+'</td><td class="mo '+rc+'">'+(t.pnl>=0?"+":"")+fP(t.pnl)+'</td><td class="mo" style="color:var(--tx2)">'+fP(t.fees)+'</td><td>'+t.bars+'</td></tr>'}
+    h+='</tbody></table></div></div>';
+
+    // R distribution
+    h+='<div class="pn"><div class="ph"><b>\ud83c\udfaf R\u5206\u5e03</b></div><div class="pb"><canvas id="rr" width="600" height="160" style="width:100%;height:160px;background:var(--bg);border-radius:6px"></canvas></div></div>';
+  }
+  document.getElementById("app").innerHTML=h;
+  if(BS.result){drawEQ();drawRR()}
+}
+function drawEQ(){var cv=document.getElementById("eq");if(!cv)return;var eq=BS.result.equity;var ctx=cv.getContext("2d");var W=cv.width,H=cv.height;ctx.clearRect(0,0,W,H);var mn=Infinity,mx=-Infinity;for(var i=0;i<eq.length;i++){if(eq[i]<mn)mn=eq[i];if(eq[i]>mx)mx=eq[i]}var pR=mx-mn||1;mn-=pR*.1;mx+=pR*.1;pR=mx-mn;function x(i){return(i/(eq.length-1||1))*(W-20)+10}function y(v){return H-10-((v-mn)/pR)*(H-20)}ctx.strokeStyle="rgba(45,55,72,.3)";ctx.lineWidth=.5;for(var i=0;i<4;i++){var gy=10+i*(H-20)/3;ctx.beginPath();ctx.moveTo(0,gy);ctx.lineTo(W,gy);ctx.stroke()}ctx.strokeStyle="rgba(148,163,184,.3)";ctx.setLineDash([4,4]);ctx.beginPath();ctx.moveTo(0,y(BS.initCap));ctx.lineTo(W,y(BS.initCap));ctx.stroke();ctx.setLineDash([]);ctx.beginPath();ctx.moveTo(x(0),y(eq[0]));for(var i=1;i<eq.length;i++)ctx.lineTo(x(i),y(eq[i]));ctx.strokeStyle=eq[eq.length-1]>=BS.initCap?"#10b981":"#ef4444";ctx.lineWidth=2;ctx.stroke();ctx.lineTo(x(eq.length-1),H-10);ctx.lineTo(x(0),H-10);ctx.closePath();ctx.fillStyle=eq[eq.length-1]>=BS.initCap?"rgba(16,185,129,.06)":"rgba(239,68,68,.06)";ctx.fill();ctx.font="bold 11px monospace";ctx.textAlign="right";ctx.fillStyle=eq[eq.length-1]>=BS.initCap?"#10b981":"#ef4444";ctx.fillText("$"+fP(eq[eq.length-1]),W-4,y(eq[eq.length-1])-6)}
+function drawRR(){var cv=document.getElementById("rr");if(!cv)return;var ts=BS.result.trades;var ctx=cv.getContext("2d");var W=cv.width,H=cv.height;ctx.clearRect(0,0,W,H);if(!ts.length)return;var mx=0;for(var i=0;i<ts.length;i++){var ar=Math.abs(ts[i].rr);if(ar>mx)mx=ar}if(mx<1)mx=1;var bw=Math.min(16,Math.floor((W-20)/ts.length));var sx=(W-bw*ts.length)/2;var mid=H/2;for(var i=0;i<ts.length;i++){var t=ts[i];var bh=Math.abs(t.rr)/mx*(H/2-10);ctx.fillStyle=t.rr>=0?"#10b981":"#ef4444";if(t.rr>=0)ctx.fillRect(sx+i*bw+1,mid-bh,bw-2,bh);else ctx.fillRect(sx+i*bw+1,mid,bw-2,bh)}ctx.strokeStyle="rgba(148,163,184,.4)";ctx.beginPath();ctx.moveTo(0,mid);ctx.lineTo(W,mid);ctx.stroke();ctx.font="9px sans-serif";ctx.fillStyle="#94a3b8";ctx.textAlign="left";ctx.fillText("\u4e0a=\u76c8 \u4e0b=\u4e8f",4,12)}
+
+function startBT(){var sym=SYMS[BS.sym];var mode=MODES[BS.mode];BS.busy=true;BS.result=null;render();
+  Promise.all([fetchK(sym.id,mode.tTF,1000),fetchK(sym.id,mode.dTF,1000)]).then(function(res){
+    var tD=res[0],dD=res[1];
+    if(!tD||!dD||tD.length<60||dD.length<60){var base=sym.id==="PAXGUSDT"?3050:sym.id==="BTCUSDT"?84000:sym.id==="ETHUSDT"?1900:130;tD=genDK(800,base,.006);dD=genDK(800,base,.003)}
+    BS.result=runBacktest(tD,dD,BS.riskPct,BS.initCap,mode.maxHold);BS.busy=false;render();
+  }).catch(function(){var base=sym.id==="PAXGUSDT"?3050:sym.id==="BTCUSDT"?84000:sym.id==="ETHUSDT"?1900:130;BS.result=runBacktest(genDK(800,base,.006),genDK(800,base,.003),BS.riskPct,BS.initCap,MODES[BS.mode].maxHold);BS.busy=false;render()})}
+function genDK(n,base,vol){var d=[],p=base;for(var i=0;i<n;i++){var ch=(Math.random()-.48)*base*vol;p+=ch;var h=p+Math.random()*base*vol*.6;var l=p-Math.random()*base*vol*.6;d.push({t:Date.now()-((n-i)*3600000),o:Math.max(p-ch*.3,l+.01),h:h,l:l,c:Math.max(Math.min(p+ch*.3,h-.01),l+.01)})}return d}
+render();
+</script></body></html>
